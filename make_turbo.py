@@ -195,6 +195,37 @@ if VEHICLE_SPEED_SCALE != 1:
     body = VH_RE2.sub(scale_veh2, body)
     print(f"[载具] Vehicle 行为参数 ×{VEHICLE_SPEED_SCALE}：{n_v} 处（1000/250/125/150/225）")
 
+# ── 物资生成点 obj218 (spawn_loot_point)：var0 = 物品 ID ──
+#    这些是地图上硬编码的物资点，Trigger_spawn 每轮按 var0 生成对应物品。
+#    原版 190 个点里「罐装豆子(id=1)」占 33 处最多，这才是背包被塞满的根源。
+SPAWN_POINT_RE = re.compile(r'\[218,88,null,(\d+),false,\[\[10,0\],\[7,\[0,(\d+)\]\]\]\]')
+_n_sp = 0
+_loot_cycle = []
+
+
+def _build_cycle():
+    """枪 + 对应弹药 交替，循环使用"""
+    out = []
+    for gun in GUN_ORDER:
+        out.append(gun)
+        out.append(GUN_AMMO[gun])
+    return out or [GUN_ORDER[0]]
+
+
+_LOOT_CYCLE = _build_cycle()
+
+
+def replace_spawn_point(m):
+    global _n_sp
+    uid = m.group(1)
+    item = _LOOT_CYCLE[_n_sp % len(_LOOT_CYCLE)]
+    _n_sp += 1
+    return f'[218,88,null,{uid},false,[[10,0],[7,[0,{item}]]]]'
+
+
+body = SPAWN_POINT_RE.sub(replace_spawn_point, body)
+print(f"[掉落] 物资生成点 obj218：{_n_sp} 处改为枪/弹药轮转（原 190 处中罐装豆子占 33 处）")
+
 data = json.loads(body)
 project = data["project"]
 
