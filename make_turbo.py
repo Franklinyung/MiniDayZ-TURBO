@@ -41,6 +41,22 @@ INFINITE_STACK = True
 SPEED_BONUS = 20
 PLAYER_OBJ = 193
 
+# 武器弹匣容量 & 品质（写在 Spawn_drop 里，每把枪一条）
+WEAPON_MAG_SIZE = 999       # 弹匣容量（雷明顿870原=6，PKM原=50，M134原=200）
+WEAPON_QUALITY = 100        # 品质/耐久档位（原为 25/25/50/50/75/100 随机）
+
+# 全局变量初值覆盖（运行时面板可再实时改回来）
+GLOBAL_DEFAULTS = {
+    "LOOT_RESPAWN_TIME": 60,      # 搜过的箱子重新刷物资的间隔（原 1480）
+    "Zed_per_base": 15,           # 每个安全区的僵尸数（原 5）
+    "ZED_RESPAWN_TIME": 15,       # 僵尸复活间隔（原 60）
+    "respawn_radius_npc": 5000,   # 僵尸刷新半径（原 2000）
+    "Airdrop_Timer_ALL": 60,      # 空投间隔（原 360）
+    "Day_Night_speed": 1800,      # 昼夜周期（原 720）
+    "Rain": 1,                    # 一直下雨（原 0）
+    "perk_cost": 0,               # 学技能免费（原 100）
+}
+
 # 枪 → 它用的弹药
 GUN_AMMO = {
     151: 12, 152: 12, 156: 13, 158: 11, 159: 14, 160: 15, 161: 15, 167: 16,
@@ -92,10 +108,74 @@ if m:
         sys.exit(f"[中止] 枪/弹药不在生成表: {bad}")
     print(f"[检查] {len(GUN_AMMO)} 把枪及其弹药均可生成 ✓（生成表 {len(valid)} 种）")
 
+# ── 武器层（文本级，括号配对精确替换）：弹匣容量 + 品质 ──
+
+def _match_close(t, i):
+    """t[i]=='['，返回该数组结束后的下标"""
+    d = 0
+    while i < len(t):
+        if t[i] == '[':
+            d += 1
+        elif t[i] == ']':
+            d -= 1
+            if d == 0:
+                return i + 1
+        i += 1
+    raise ValueError("括号不匹配")
+
+
+ACTION_RE = re.compile(r'\[(\d+),88,null,(\d+),false,')
+
+# 第一遍：找出所有「武器品质特征」的对象 ID
+QUALITY_TAIL = '[[0,25],[0,25],[0,50],[0,50],[0,75],[0,100]]'
+weapon_objs = set()
+for m in ACTION_RE.finditer(body):
+    end = _match_close(body, m.start())
+    seg = body[m.start():end]
+    if f'[10,6],[7,[19,82,{QUALITY_TAIL}]' in seg:
+        weapon_objs.add(int(m.group(1)))
+if not weapon_objs:
+    sys.exit("[中止] 没找到武器品质特征，无法定位武器对象")
+print(f"[武器] 识别 {len(weapon_objs)} 个武器对象")
+
+# 第二遍：逐个动作改写
+out = []
+pos = 0
+n_q = n_m = n_f = 0
+for m in ACTION_RE.finditer(body):
+    if m.start() < pos:
+        continue
+    oid = int(m.group(1))
+    uid = m.group(2)
+    if oid not in weapon_objs:
+        continue
+    end = _match_close(body, m.start())
+    seg = body[m.start():end]
+    if f'[10,6],[7,[19,82,{QUALITY_TAIL}]' in seg:
+        # 品质 -> 固定 100
+        new_seg = f'[{oid},88,null,{uid},false,[[10,6],[7,[0,{WEAPON_QUALITY}]]]]'
+        n_q += 1
+    elif '[10,3],[7,[19,80,' in seg:
+        # 弹匣容量 random(N) -> 999
+        new_seg = f'[{oid},88,null,{uid},false,[[10,3],[7,[0,{WEAPON_MAG_SIZE}]]]]'
+        n_m += 1
+    elif '[10,3],[7,[19,247,' in seg:
+        # perk_farmer 的弹匣加成 -> 0
+        new_seg = f'[{oid},88,null,{uid},false,[[10,3],[7,[0,0]]]]'
+        n_f += 1
+    else:
+        continue
+    out.append(body[pos:m.start()])
+    out.append(new_seg)
+    pos = end
+out.append(body[pos:])
+body = ''.join(out)
+print(f"[武器] 弹匣 {n_m} 处改为 {WEAPON_MAG_SIZE} 发，品质 {n_q} 处改为 {WEAPON_QUALITY}，农夫加成 {n_f} 处归零")
+
 data = json.loads(body)
 project = data["project"]
 
-S = dict(xp_nodes=0, xp_penalty=0, consume=0, stack=0, ammo=0, speed=0)
+S = dict(xp_nodes=0, xp_penalty=0, consume=0, stack=0, ammo=0, speed=0, globals=0)
 spawn_calls = []     # 所有 Spawn_drop 调用的参数列表
 
 
@@ -191,7 +271,23 @@ def walk(o):
             walk(v)
 
 
+def set_globals(o):
+    """把全局变量初值改成推荐值"""
+    if isinstance(o, list):
+        if (len(o) >= 4 and isinstance(o[0], int) and o[0] == 1
+                and isinstance(o[1], str) and o[1] in GLOBAL_DEFAULTS
+                and isinstance(o[3], (int, float)) and not isinstance(o[3], bool)):
+            o[3] = GLOBAL_DEFAULTS[o[1]]
+            S["globals"] += 1
+        for v in o:
+            set_globals(v)
+    elif isinstance(o, dict):
+        for v in o.values():
+            set_globals(v)
+
+
 walk(project)
+set_globals(project)
 
 # ── 核心：把 Spawn_drop 的参数1（真正的物品 ID）改成枪 / 对应弹药 ──
 total = len(spawn_calls)
@@ -233,4 +329,5 @@ if INFINITE_ITEMS:
 if INFINITE_STACK:
     print(f"[上限] 堆叠上限解锁：{S['stack']} 处")
 print(f"[速度] 玩家移动速度常驻加成 +{SPEED_BONUS}（{S['speed']} 处）")
+print(f"[全局] 全局变量初值覆盖 {S['globals']} 处：{', '.join(sorted(GLOBAL_DEFAULTS))}")
 print(f"[输出] {DST}  {os.path.getsize(DST) / 1024 / 1024:.1f} MB")
