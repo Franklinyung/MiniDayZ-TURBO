@@ -47,7 +47,7 @@ WEAPON_QUALITY = 100        # 品质/耐久档位（原为 25/25/50/50/75/100 �
 
 # 全局变量初值覆盖（运行时面板可再实时改回来）
 GLOBAL_DEFAULTS = {
-    "LOOT_RESPAWN_TIME": 60,      # 搜过的箱子重新刷物资的间隔（原 1480）
+    "LOOT_RESPAWN_TIME": 300,     # 搜过的箱子重新刷物资的间隔（原 1480）
     "Zed_per_base": 15,           # 每个安全区的僵尸数（原 5）
     "ZED_RESPAWN_TIME": 15,       # 僵尸复活间隔（原 60）
     "respawn_radius_npc": 5000,   # 僵尸刷新半径（原 2000）
@@ -150,7 +150,7 @@ print(f"[武器] 识别 {len(weapon_objs)} 个武器对象")
 # 第二遍：逐个动作改写
 out = []
 pos = 0
-n_q = n_m = n_f = n_v = 0
+n_q = n_m = n_f = n_v = n_rl = 0
 for m in ACTION_RE.finditer(body):
     if m.start() < pos:
         continue
@@ -199,7 +199,8 @@ data = json.loads(body)
 project = data["project"]
 
 S = dict(xp_nodes=0, xp_penalty=0, consume=0, stack=0, ammo=0, speed=0, globals=0, unlock=0)
-spawn_calls = []     # 所有 Spawn_drop 调用的参数列表
+spawn_calls = []     # 参数1 为常量的调用（物品 ID 引用）
+spawn_random_lists = []  # 参数1 为随机列表的调用（列表引用）
 
 
 def scale_xp(expr):
@@ -237,11 +238,17 @@ def walk(o):
                     and pars[1][0] == 13):
                 args = pars[1]
                 p1 = args[1]
-                # 只处理「参数1 是数字常量」的调用（物品 ID 固定）
+                # 参数1 是数字常量 → 物品 ID 固定
                 if (isinstance(p1, list) and len(p1) == 2 and p1[0] == 7
                         and isinstance(p1[1], list) and len(p1[1]) == 2
                         and p1[1][0] == 0 and isinstance(p1[1][1], int)):
                     spawn_calls.append(p1[1])
+                # 参数1 是 [19,82,[[0,N],...]] → 从列表里随机选物品 ID
+                elif (isinstance(p1, list) and len(p1) == 2 and p1[0] == 7
+                        and isinstance(p1[1], list) and len(p1[1]) == 3
+                        and p1[1][0] == 19 and p1[1][1] == 82
+                        and isinstance(p1[1][2], list)):
+                    spawn_random_lists.append(p1[1][2])
 
         # 3. 所有弹药：数量固定
         if (len(o) >= 5 and isinstance(o[0], int) and o[0] in AMMO_OBJ_SET
@@ -347,6 +354,26 @@ for idx in range(paid):
         spawn_calls[idx][1] = GUN_AMMO[gun]    # 该枪的弹药
         gun_pos += 1
 
+# ── 随机列表：把 Spawn_drop 参数1 的「随机物品列表」换成枪/弹药 ──
+def build_loot_list(n):
+    base = []
+    for gun in GUN_ORDER:
+        base.append(gun)
+        base.append(GUN_AMMO[gun])
+    out_ids = []
+    while len(out_ids) < n:
+        out_ids.extend(base[:n - len(out_ids)])
+    return out_ids[:n]
+
+
+for lst in spawn_random_lists:
+    n = len(lst)
+    if n == 0:
+        continue
+    ids = build_loot_list(n)
+    lst.clear()
+    lst.extend([0, i] for i in ids)
+
 out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 open(DST, "w", encoding="utf-8").write(("\ufeff" if bom else "") + out)
 
@@ -364,8 +391,9 @@ if os.path.exists(OFFLINE):
         open(OFFLINE, "w", encoding="utf-8").write(oj2)
         print(f"[缓存] offline.js 版本已更新为 {new_ver}（强制 Service Worker 重新加载 data.js）")
 
-print(f"[掉落] 物资生成点 {total} 个：{paid} 个（{paid*100//total}%）改为枪+弹药成对"
+print(f"[掉落] 常量生成点 {total} 个：{paid} 个（{paid*100//total}%）改为枪+弹药成对"
       f"（{paid//2} 对，覆盖 {len(GUN_ORDER)} 把枪）")
+print(f"[掉落] 随机列表 {len(spawn_random_lists)} 处：原本从 1~33 号普通物品随机 → 改为枪/弹药列表")
 print(f"[弹药] {len(AMMO_OBJECTS)} 种口径数量固定 {ALL_AMMO_COUNT} 发（{S['ammo']} 处赋值，加成归零）")
 print(f"[经验] 常量节点 ×{XP_MULT}：{S['xp_nodes']} 个；扣分保持原样 {S['xp_penalty']} 处")
 if INFINITE_ITEMS:
