@@ -29,7 +29,9 @@ DST = os.path.join(HERE, "data.js")
 
 # ───────────────────────── 可调参数 ─────────────────────────
 XP_MULT = 15
-LOOT_GUN_RATE = 0.90      # 多少比例的物资生成点改成枪+弹药配对（1.0 = 全部）
+LOOT_GUN_RATE = 0.30      # 常量生成点里改成枪+弹药的比例（其余保留原版衣物食物）
+RANDOM_LIST_GUN_RATIO = 0.3   # 随机列表里换成枪/弹药的元素比例（其余保留原版）
+SPAWN_POINT_GUN_RATIO = 0.30  # obj218 硬编码物资点改成枪/弹药的比例
 ALL_AMMO_COUNT = 100      # 所有弹药固定数量
 
 INFINITE_ITEMS = True
@@ -75,6 +77,23 @@ GUN_AMMO = {
     238: 15, 240: 101, 241: 11, 245: 138, 246: 13,
 }
 GUN_ORDER = sorted(GUN_AMMO)
+
+# 衣物 / 背包 / 护甲 / 头盔（这些在原版里生成点很少，主动补进去）
+GEAR_IDS = [
+    # 裤子
+    300, 301, 302, 303, 304, 305, 306,
+    # 上衣
+    350, 351, 352, 353, 354, 355, 358, 360, 361, 362, 363, 364, 365, 366,
+    # 背包 / 挎包
+    450, 451, 452, 453, 454, 455, 456, 462,
+    # 背心 / 护甲
+    400, 401, 402, 404, 405, 408,
+    # 头盔 / 帽子
+    251, 252, 253, 255, 256, 258, 259, 261, 263, 264, 266, 267, 268, 277,
+]
+
+# 衣物在常量生成点里占的比例（在枪/弹药之外额外分配）
+GEAR_SPAWN_RATIO = 0.20
 
 # 弹药物品对象 ID（按 ammo_* 图片逐个核实）
 AMMO_OBJECTS = [
@@ -215,16 +234,29 @@ def _build_cycle():
 _LOOT_CYCLE = _build_cycle()
 
 
+_n_sp_total = 0
+_n_sp_gun = 0
+
+
 def replace_spawn_point(m):
-    global _n_sp
+    """按比例把物资点改成枪/弹药，其余保留原版（衣物/食物/工具）"""
+    global _n_sp_total, _n_sp_gun
     uid = m.group(1)
-    item = _LOOT_CYCLE[_n_sp % len(_LOOT_CYCLE)]
-    _n_sp += 1
+    orig = int(m.group(2))
+    idx = _n_sp_total
+    _n_sp_total += 1
+    # 每隔 1/ratio 个换一个枪，保证均匀分布
+    step = max(1, int(round(1.0 / SPAWN_POINT_GUN_RATIO)))
+    if idx % step != 0:
+        return m.group(0)          # 保留原版物品
+    item = _LOOT_CYCLE[_n_sp_gun % len(_LOOT_CYCLE)]
+    _n_sp_gun += 1
     return f'[218,88,null,{uid},false,[[10,0],[7,[0,{item}]]]]'
 
 
 body = SPAWN_POINT_RE.sub(replace_spawn_point, body)
-print(f"[掉落] 物资生成点 obj218：{_n_sp} 处改为枪/弹药轮转（原 190 处中罐装豆子占 33 处）")
+print(f"[掉落] 物资生成点 obj218：共 {_n_sp_total} 处，其中 {_n_sp_gun} 处改为枪/弹药，"
+      f"其余 {_n_sp_total - _n_sp_gun} 处保留原版（衣物/食物/工具）")
 
 data = json.loads(body)
 project = data["project"]
@@ -386,14 +418,21 @@ for idx in range(paid):
         gun_pos += 1
 
 # ── 随机列表：把 Spawn_drop 参数1 的「随机物品列表」换成枪/弹药 ──
-def build_loot_list(n):
+def build_loot_list(n, orig_ids=None):
+    """保留一部分原版元素，其余换成枪/弹药，保证物资多样性"""
     base = []
     for gun in GUN_ORDER:
         base.append(gun)
         base.append(GUN_AMMO[gun])
     out_ids = []
-    while len(out_ids) < n:
-        out_ids.extend(base[:n - len(out_ids)])
+    step = max(1, int(round(1.0 / RANDOM_LIST_GUN_RATIO))) if RANDOM_LIST_GUN_RATIO > 0 else 10**9
+    gi = 0
+    for i in range(n):
+        if orig_ids is not None and i % step != 0:
+            out_ids.append(orig_ids[i])      # 保留原版
+        else:
+            out_ids.append(base[gi % len(base)])
+            gi += 1
     return out_ids[:n]
 
 
@@ -401,9 +440,24 @@ for lst in spawn_random_lists:
     n = len(lst)
     if n == 0:
         continue
-    ids = build_loot_list(n)
+    orig_ids = []
+    for e in lst:
+        if isinstance(e, list) and len(e) == 2 and e[0] == 0 and isinstance(e[1], int):
+            orig_ids.append(e[1])
+        else:
+            orig_ids.append(1)
+    ids = build_loot_list(n, orig_ids)
     lst.clear()
     lst.extend([0, i] for i in ids)
+
+# ── 衣物/背包补充：把一部分生成点改成衣物，避免满地都是枪 ──
+_n_gear = 0
+if GEAR_SPAWN_RATIO > 0:
+    gear_start = paid
+    gear_end = min(total, paid + int(total * GEAR_SPAWN_RATIO))
+    for idx in range(gear_start, gear_end):
+        spawn_calls[idx][1] = GEAR_IDS[_n_gear % len(GEAR_IDS)]
+        _n_gear += 1
 
 out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 open(DST, "w", encoding="utf-8").write(("\ufeff" if bom else "") + out)
@@ -424,7 +478,9 @@ if os.path.exists(OFFLINE):
 
 print(f"[掉落] 常量生成点 {total} 个：{paid} 个（{paid*100//total}%）改为枪+弹药成对"
       f"（{paid//2} 对，覆盖 {len(GUN_ORDER)} 把枪）")
-print(f"[掉落] 随机列表 {len(spawn_random_lists)} 处：原本从 1~33 号普通物品随机 → 改为枪/弹药列表")
+print(f"[掉落] 衣物/背包补充：{_n_gear} 处（原版衣物生成点偏少）")
+print(f"[掉落] 随机列表 {len(spawn_random_lists)} 处：{int(RANDOM_LIST_GUN_RATIO*100)}% 元素改为枪/弹药，"
+      f"其余保留原版物品")
 print(f"[弹药] {len(AMMO_OBJECTS)} 种口径数量固定 {ALL_AMMO_COUNT} 发（{S['ammo']} 处赋值，加成归零）")
 print(f"[经验] 常量节点 ×{XP_MULT}：{S['xp_nodes']} 个；扣分保持原样 {S['xp_penalty']} 处")
 if INFINITE_ITEMS:
