@@ -171,6 +171,51 @@ SW 更新有两步，最保险的做法：
 - 浏览器回读 `data.js`：1073 个掉落点中 395 个枪点、37 种枪全部出现、199 个保持随机
 - Chrome headless 实测：主菜单正常渲染、**0 JS 错误、0 请求失败**
 
+---
+
+## 📋 可改项清单（全部经过实测定位）
+
+### 武器自身（写在 `Spawn_drop` 里，每把枪一条）
+
+| 变量 | 含义 | 样例 | 改法 |
+|---|---|---|---|
+| `var3` | **弹匣容量** | 雷明顿870=6、M4A1=30、PKM=50、SVD=10、M134=200 | 改成 `[0,999]` → 无限弹匣 |
+| `var6` | **品质/耐久档位** | `[19,82,[[0,25],[0,25],[0,50],[0,50],[0,75],[0,100]]]` | 改成 `[0,100]` → 每把枪满耐久 |
+| `var5` | 弹药类型索引 | `[0,-1]` | 换枪口径 |
+| `var17` | 枪械类别 | 3 / 7 | — |
+
+> 弹匣容量（var3）就是玩家看到的"枪上的数字"。**改这里才是真正解决弹匣递减问题的办法**。
+
+### 全局变量（`project[6][0][1]`，结构 `[类型, 名称, ?, 初值, ?, ?, UID, ?]`）
+
+| 变量 | 原值 | 作用 | 建议值 |
+|---|---|---|---|
+| `LOOT_RESPAWN_TIME` | `1480` | **搜过的箱子重新刷物资的间隔**（Timer→`Check_loot`） | `60` ★★★ 解决找不到枪 |
+| `Zed_per_base` | `5` | 每个安全区生成的僵尸数 | `15` |
+| `ZED_RESPAWN_TIME` | `60` | 僵尸复活间隔 | `15` |
+| `respawn_radius_npc` | `2000` | 僵尸刷新半径 | `5000` |
+| `Zed_dmg` | `9` | 普通僵尸伤害 | `0` |
+| `Zed_army_dmg` | `13` | 军装僵尸伤害 | `0` |
+| `Zed_fast_dmg` | `6` | 快速僵尸伤害 | `0` |
+| `Novice_starving` | `0.5` | 新手难度饥饿速度 | `0` |
+| `Novice_thirsty` | `0.5` | 新手难度口渴速度 | `0` |
+| `Day_Night_speed` | `720` | 昼夜周期长度 | `1800` |
+| `Airdrop_Timer_ALL` | `360` | 空投间隔 | `60` |
+| `Rain` | `0` | 降雨开关 | `1` |
+| `perk_cost` | `100` | 学技能消耗 | `0` |
+| `Reloading_time` | `0` | 换弹计时 | — |
+
+### perk（132 个，全部初值 0）
+
+`perk_gun0..7`（枪械）、`perk_pistol0..6`（手枪）、`perk_melee0..1`（近战）、
+`perk_k0..2`、`perk_jzs_0..10`、`perk_bishou0..1`、`perk_t0..3`、`perk_y0..2`、
+`perk_zidong1..3`、`perk_lei1..3`、`perk_dc`、`perk_dianju`、`perk_djjh`、
+`perk_xgzz`、`perk_qldy`、`perk_jiesuo`、`perk_qiangtao`、`perk_shoutao`、
+`perk_wuran`、`perk_xie`、`perk_fangdu`、`perk_fanghua`、`perk_fangyu`、
+`perk_fanghuo`、`perk_diyu`、`perk_dao`、`perk_jk`、`perk_cn`、`perk_toubu` …
+
+设成 `1` 即可激活对应效果。
+
 ## 版权
 
 游戏版权归 **Bohemia Interactive** 所有。本项目仅为社区保存与单机修改，非官方、非商业。
