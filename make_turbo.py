@@ -92,7 +92,39 @@ GEAR_IDS = [
     251, 252, 253, 255, 256, 258, 259, 261, 263, 264, 266, 267, 268, 277,
 ]
 
-# 衣物在常量生成点里占的比例（在枪/弹药之外额外分配）
+# 近战工具（斧头类优先 —— 砍树/破门必备）
+TOOL_IDS = [
+    202,  # 手斧
+    204,  # 消防斧
+    205,  # 撬棍
+    206,  # 镐
+    208,  # 大锤
+    213,  # 电锯
+    203,  # 棒球棍
+    200,  # 管钳
+    201,  # 铁锹
+    211,  # 武士刀
+    209,  # 十字军剑
+    210,  # 平底锅
+    207,  # 干草叉
+    212,  # 带刺球棒
+    42,   # 猎刀
+    43,   # 军刀
+    44,   # 屠刀
+    82,   # 钢锯
+    110,  # 磨刀石
+]
+
+# 食物/消耗品
+FOOD_IDS = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 30, 31, 33, 62, 63, 121,
+    18, 19, 28, 29, 46, 710,   # 医疗/药品
+]
+
+# 弹药不再生成（枪已无限弹匣 + 背包弹药不减，捡弹药没意义）
+SPAWN_AMMO = False
+
+# 衣物在常量生成点里占的比例（在枪之外额外分配）
 GEAR_SPAWN_RATIO = 0.20
 
 # 弹药物品对象 ID（按 ammo_* 图片逐个核实）
@@ -223,11 +255,12 @@ _loot_cycle = []
 
 
 def _build_cycle():
-    """枪 + 对应弹药 交替，循环使用"""
-    out = []
-    for gun in GUN_ORDER:
-        out.append(gun)
-        out.append(GUN_AMMO[gun])
+    """枪 + 衣物 + 工具（含斧头）+ 食物 交替，循环使用"""
+    out = list(GUN_ORDER)
+    out.extend(GEAR_IDS)
+    out.extend(TOOL_IDS)
+    out.extend([202, 204, 205])   # 斧头类加权
+    out.extend(FOOD_IDS)
     return out or [GUN_ORDER[0]]
 
 
@@ -255,8 +288,29 @@ def replace_spawn_point(m):
 
 
 body = SPAWN_POINT_RE.sub(replace_spawn_point, body)
-print(f"[掉落] 物资生成点 obj218：共 {_n_sp_total} 处，其中 {_n_sp_gun} 处改为枪/弹药，"
-      f"其余 {_n_sp_total - _n_sp_gun} 处保留原版（衣物/食物/工具）")
+
+# 物资点里剩余的弹药也换成衣物/工具（枪已无限弹匣）
+_AMMO_SET = {11, 12, 13, 14, 15, 16, 17, 58, 69, 100, 101, 104, 105, 106, 138, 758, 794, 51, 52}
+_SP_CYCLE = GEAR_IDS + TOOL_IDS * 2 + [202, 204, 205] * 3 + FOOD_IDS
+_n_sp_swap = 0
+_sp_total2 = 0
+
+
+def swap_ammo_spawn(m):
+    global _n_sp_swap, _sp_total2
+    uid = m.group(1)
+    val = int(m.group(2))
+    _sp_total2 += 1
+    if val in _AMMO_SET:
+        item = _SP_CYCLE[_n_sp_swap % len(_SP_CYCLE)]
+        _n_sp_swap += 1
+        return f'[218,88,null,{uid},false,[[10,0],[7,[0,{item}]]]]'
+    return m.group(0)
+
+
+body = SPAWN_POINT_RE.sub(swap_ammo_spawn, body)
+print(f"[掉落] 物资生成点 obj218：共 {_n_sp_total} 处，其中 {_n_sp_gun} 处改为枪，"
+      f"{_n_sp_swap} 处原弹药改为衣物/工具，其余保留原版食物工具")
 
 data = json.loads(body)
 project = data["project"]
@@ -408,22 +462,35 @@ total = len(spawn_calls)
 paid = int(total * LOOT_GUN_RATE)
 if paid % 2:
     paid -= 1
+# 非枪物品轮转池：衣物权重2、工具权重2、斧头额外加权、食物权重1
+_AXES = [202, 204, 205]          # 手斧 / 消防斧 / 撬棍
+_FILLER = GEAR_IDS * 2 + TOOL_IDS * 2 + _AXES * 3 + FOOD_IDS
+if not _FILLER:
+    _FILLER = GEAR_IDS
+
 gun_pos = 0
+fill_pos = 0
 for idx in range(paid):
     gun = GUN_ORDER[gun_pos % len(GUN_ORDER)]
     if idx % 2 == 0:
         spawn_calls[idx][1] = gun              # 枪
     else:
-        spawn_calls[idx][1] = GUN_AMMO[gun]    # 该枪的弹药
+        if SPAWN_AMMO:
+            spawn_calls[idx][1] = GUN_AMMO[gun]
+        else:
+            spawn_calls[idx][1] = _FILLER[fill_pos % len(_FILLER)]
+            fill_pos += 1
         gun_pos += 1
 
 # ── 随机列表：把 Spawn_drop 参数1 的「随机物品列表」换成枪/弹药 ──
 def build_loot_list(n, orig_ids=None):
-    """保留一部分原版元素，其余换成枪/弹药，保证物资多样性"""
+    """保留一部分原版元素，其余换成枪/衣物/工具，保证物资多样性"""
     base = []
     for gun in GUN_ORDER:
         base.append(gun)
-        base.append(GUN_AMMO[gun])
+    base.extend(GEAR_IDS)
+    base.extend(TOOL_IDS * 2)
+    base.extend(_AXES * 3)
     out_ids = []
     step = max(1, int(round(1.0 / RANDOM_LIST_GUN_RATIO))) if RANDOM_LIST_GUN_RATIO > 0 else 10**9
     gi = 0
@@ -455,9 +522,20 @@ _n_gear = 0
 if GEAR_SPAWN_RATIO > 0:
     gear_start = paid
     gear_end = min(total, paid + int(total * GEAR_SPAWN_RATIO))
+    _gear_pool = GEAR_IDS + TOOL_IDS * 2 + _AXES * 2 + FOOD_IDS * 2
     for idx in range(gear_start, gear_end):
-        spawn_calls[idx][1] = GEAR_IDS[_n_gear % len(GEAR_IDS)]
+        spawn_calls[idx][1] = _gear_pool[_n_gear % len(_gear_pool)]
         _n_gear += 1
+
+# ── 清除剩余弹药生成点：全部改成衣物/工具/食物 ──
+#    枪已经有无限弹匣 + 背包弹药不减，地上再刷弹药纯属浪费生成位。
+AMMO_IDS = {11, 12, 13, 14, 15, 16, 17, 58, 69, 100, 101, 104, 105, 106, 138, 758, 794, 51, 52}
+_SWAP_POOL = GEAR_IDS * 2 + TOOL_IDS * 2 + _AXES * 2 + FOOD_IDS * 4
+_n_swap = 0
+for _call in spawn_calls:
+    if _call[1] in AMMO_IDS:
+        _call[1] = _SWAP_POOL[_n_swap % len(_SWAP_POOL)]
+        _n_swap += 1
 
 out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 open(DST, "w", encoding="utf-8").write(("\ufeff" if bom else "") + out)
@@ -479,6 +557,7 @@ if os.path.exists(OFFLINE):
 print(f"[掉落] 常量生成点 {total} 个：{paid} 个（{paid*100//total}%）改为枪+弹药成对"
       f"（{paid//2} 对，覆盖 {len(GUN_ORDER)} 把枪）")
 print(f"[掉落] 衣物/背包补充：{_n_gear} 处（原版衣物生成点偏少）")
+print(f"[掉落] 清除弹药生成点：{_n_swap} 处改为衣物/工具/食物（枪已无限弹匣）")
 print(f"[掉落] 随机列表 {len(spawn_random_lists)} 处：{int(RANDOM_LIST_GUN_RATIO*100)}% 元素改为枪/弹药，"
       f"其余保留原版物品")
 print(f"[弹药] {len(AMMO_OBJECTS)} 种口径数量固定 {ALL_AMMO_COUNT} 发（{S['ammo']} 处赋值，加成归零）")
