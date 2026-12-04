@@ -57,6 +57,10 @@ GLOBAL_DEFAULTS = {
     "perk_cost": 0,               # 学技能免费（原 100）
 }
 
+# 载具
+VEHICLE_SPEED_SCALE = 1       # Vehicle 行为参数放大倍率（1=交给面板运行时控制）
+VEHICLE_PARAMS = {1000: 1, 250: 1, 125: 1, 150: 1, 225: 1}  # Vehicle 行为默认参数 -> 用途见下
+
 # 解锁：所有角色 / 武器 / 道具默认解锁
 UNLOCK_ALL = True              # True = 全部解锁
 UNLOCK_PROGRESS_WEAPON = 200   # 武器解锁进度上限（界面显示 /200）
@@ -146,7 +150,7 @@ print(f"[武器] 识别 {len(weapon_objs)} 个武器对象")
 # 第二遍：逐个动作改写
 out = []
 pos = 0
-n_q = n_m = n_f = 0
+n_q = n_m = n_f = n_v = 0
 for m in ACTION_RE.finditer(body):
     if m.start() < pos:
         continue
@@ -176,6 +180,20 @@ for m in ACTION_RE.finditer(body):
 out.append(body[pos:])
 body = ''.join(out)
 print(f"[武器] 弹匣 {n_m} 处改为 {WEAPON_MAG_SIZE} 发，品质 {n_q} 处改为 {WEAPON_QUALITY}，农夫加成 {n_f} 处归零")
+
+# ── 载具：放大 Vehicle 行为参数（速度/操控）──
+if VEHICLE_SPEED_SCALE != 1:
+    VH_RE = re.compile(r'\[1067,(\d+),"Vehicle",\d+,(?:false|true),\[\[0,\[0,(\d+)\]\]\]\]')
+    VH_RE2 = re.compile(r'\[1067,(\d+),"Vehicle",(\d+),(false|true),\[\[0,\[0,(\d+)\]\]\]\]')
+    def scale_veh2(m):
+        global n_v
+        act, uid, flag, val = m.group(1), m.group(2), m.group(3), int(m.group(4))
+        if val not in VEHICLE_PARAMS:
+            return m.group(0)
+        n_v += 1
+        return f'[1067,{act},"Vehicle",{uid},{flag},[[0,[0,{val*VEHICLE_SPEED_SCALE}]]]]'
+    body = VH_RE2.sub(scale_veh2, body)
+    print(f"[载具] Vehicle 行为参数 ×{VEHICLE_SPEED_SCALE}：{n_v} 处（1000/250/125/150/225）")
 
 data = json.loads(body)
 project = data["project"]

@@ -21,6 +21,16 @@
   var MAG_TARGET = 999;
   var DUR_TARGET = 100;
 
+  // 载具
+  var VEHICLE_TYPE = 1067;
+  var VEH_FUEL = 9999;
+  var VEH_DUR = 9999;
+  var VEH_SPEED_SCALE = 3;      // 载具行为参数放大倍率
+  // Vehicle 行为的默认参数（运行时 inst.type.be 里能找到）
+  var VEH_PARAMS = { 1000: 1, 250: 1, 125: 1, 150: 1, 225: 1 };
+  var vehState = new WeakMap();   // 类型 -> 行为参数原始值
+  var vehOrig = new WeakMap();   // 实例 -> cc 原始值
+
   /* ---------- 改动项定义 ----------
    * vars: { 变量名: [关闭时的值, 开启时的值] }
    *      关闭时写回「关闭值」，开启时写「开启值」。
@@ -98,6 +108,23 @@
       ]
     },
     {
+      group: '载具',
+      items: [
+        {
+          id: 'vehfuel', label: '永不缺油', hint: '油量锁满，油箱无限',
+          vehicle: 'fuel'
+        },
+        {
+          id: 'vehdur', label: '无限耐久', hint: '车永不报废',
+          vehicle: 'dur'
+        },
+        {
+          id: 'vehspeed', label: '载具加速', hint: '速度/操控 ×' + 3,
+          vehicle: 'speed'
+        }
+      ]
+    },
+    {
       group: '解锁',
       items: [
         {
@@ -122,7 +149,8 @@
   ];
 
   /* 推荐预设：只包含「爽但还能玩」的组合 */
-  var RECOMMENDED = ['loot', 'mag', 'dur', 'zeddmg', 'food', 'zedn', 'airdrop', 'perkfree', 'unlockall'];
+  var RECOMMENDED = ['loot', 'mag', 'dur', 'zeddmg', 'food', 'zedn', 'airdrop', 'perkfree', 'unlockall',
+                   'vehfuel', 'vehdur', 'vehspeed'];
 
   /* ---------- 运行时辅助 ---------- */
   function rt() {
@@ -193,6 +221,9 @@
             }
           }
         }
+        if (it.vehicle && state[it.id] !== undefined) {
+          applyVehicles(it.vehicle, state[it.id]);
+        }
         if (it.perks && state[it.id] !== undefined) {
           // perk 全开 / 全关
           for (var k = 0; k < g.length; k++) {
@@ -206,6 +237,63 @@
       }
     }
     enforceWeapons();
+  }
+
+  /* ---------- 载具 ---------- */
+  function applyVehicles(kind, on) {
+    var r = rt();
+    if (!r || !r.S) return;
+    var t = r.S[VEHICLE_TYPE];
+    if (!t) return;
+    var list = t.instances || t.q || [];
+    for (var i = 0; i < list.length; i++) {
+      var inst = list[i];
+      if (!inst) continue;
+      var a = inst.cc;
+      if (a) {
+        if (kind === 'fuel' || kind === 'dur') {
+          var rec = vehOrig.get(inst);
+          if (!rec) {
+            rec = { c1: a[1], c2: a[2], c3: a[3], c4: a[4] };
+            vehOrig.set(inst, rec);
+          }
+          if (kind === 'fuel') { a[3] = on ? VEH_FUEL : rec.c3; a[4] = on ? VEH_FUEL : rec.c4; }
+          if (kind === 'dur') { a[1] = on ? VEH_DUR : rec.c1; a[2] = on ? VEH_DUR : rec.c2; }
+        }
+      }
+      if (kind === 'speed') scaleVehicle(inst, on ? VEH_SPEED_SCALE : 1);
+    }
+  }
+
+  /* Vehicle 行为实例 = inst.da[0]
+     B = 行为参数数组 [最大速度, 加速度, 刹车, 转向, 悬挂, ...]
+     Za/za/Bb 是同值的具名副本（行为内部直接用它们）
+     放大这几项 = 车更快更灵活 */
+  var VEH_SCALE_KEYS = ['Za', 'za', 'Bb'];
+
+  function scaleVehicle(inst, factor) {
+    var beh = inst && inst.da && inst.da[0];
+    if (!beh) return;
+    var rec = vehState.get(inst);
+    if (!rec) {
+      rec = { named: {}, arr: [] };
+      for (var k = 0; k < VEH_SCALE_KEYS.length; k++) {
+        var key = VEH_SCALE_KEYS[k];
+        if (typeof beh[key] === 'number') rec.named[key] = beh[key];
+      }
+      if (Array.isArray(beh.B)) {
+        for (var i = 0; i < Math.min(beh.B.length, 5); i++) {
+          if (typeof beh.B[i] === 'number') rec.arr.push([i, beh.B[i]]);
+        }
+      }
+      vehState.set(inst, rec);
+    }
+    for (var key2 in rec.named) {
+      beh[key2] = factor === 1 ? rec.named[key2] : rec.named[key2] * factor;
+    }
+    for (var j = 0; j < rec.arr.length; j++) {
+      beh.B[rec.arr[j][0]] = factor === 1 ? rec.arr[j][1] : rec.arr[j][1] * factor;
+    }
   }
 
   function enforceWeapons() {
@@ -376,8 +464,12 @@
     loadState();
     buildUI();
     applyAll();
-    setInterval(applyAll, 400);      // 全局变量复写
-    setInterval(enforceWeapons, 30); // 弹匣/耐久兜底
+    setInterval(applyAll, 400);       // 全局变量复写
+    setInterval(enforceWeapons, 30);  // 弹匣/耐久兜底
+    setInterval(function () {         // 载具兜底（耐久/油量容易被消耗）
+      if (state.vehfuel) applyVehicles('fuel', true);
+      if (state.vehdur) applyVehicles('dur', true);
+    }, 100);
     console.log('[TURBO] 魔改面板已启用（F2 开合）');
   }
 
