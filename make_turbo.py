@@ -57,6 +57,11 @@ GLOBAL_DEFAULTS = {
     "perk_cost": 0,               # 学技能免费（原 100）
 }
 
+# 解锁：所有角色 / 武器 / 道具默认解锁
+UNLOCK_ALL = True              # True = 全部解锁
+UNLOCK_PROGRESS_WEAPON = 200   # 武器解锁进度上限（界面显示 /200）
+UNLOCK_PROGRESS_CHAR = 10      # 角色解锁进度（判定阈值是 3）
+
 # 枪 → 它用的弹药
 GUN_AMMO = {
     151: 12, 152: 12, 156: 13, 158: 11, 159: 14, 160: 15, 161: 15, 167: 16,
@@ -175,7 +180,7 @@ print(f"[武器] 弹匣 {n_m} 处改为 {WEAPON_MAG_SIZE} 发，品质 {n_q} 处
 data = json.loads(body)
 project = data["project"]
 
-S = dict(xp_nodes=0, xp_penalty=0, consume=0, stack=0, ammo=0, speed=0, globals=0)
+S = dict(xp_nodes=0, xp_penalty=0, consume=0, stack=0, ammo=0, speed=0, globals=0, unlock=0)
 spawn_calls = []     # 所有 Spawn_drop 调用的参数列表
 
 
@@ -271,6 +276,25 @@ def walk(o):
             walk(v)
 
 
+def set_unlocks(o):
+    """把所有 *unlock 变量设为 1（已解锁），进度变量拉满"""
+    if isinstance(o, list):
+        if (len(o) >= 4 and isinstance(o[0], int) and o[0] == 1
+                and isinstance(o[1], str) and isinstance(o[3], (int, float))
+                and not isinstance(o[3], bool) and 'unlock' in o[1]):
+            nm = o[1]
+            if nm.endswith('_progress') or '_progress_step' in nm:
+                o[3] = UNLOCK_PROGRESS_WEAPON if not nm.startswith('char_') else UNLOCK_PROGRESS_CHAR
+            elif nm != 'unlock':
+                o[3] = 1
+            S["unlock"] += 1
+        for v in o:
+            set_unlocks(v)
+    elif isinstance(o, dict):
+        for v in o.values():
+            set_unlocks(v)
+
+
 def set_globals(o):
     """把全局变量初值改成推荐值"""
     if isinstance(o, list):
@@ -288,6 +312,8 @@ def set_globals(o):
 
 walk(project)
 set_globals(project)
+if UNLOCK_ALL:
+    set_unlocks(project)
 
 # ── 核心：把 Spawn_drop 的参数1（真正的物品 ID）改成枪 / 对应弹药 ──
 total = len(spawn_calls)
@@ -330,4 +356,6 @@ if INFINITE_STACK:
     print(f"[上限] 堆叠上限解锁：{S['stack']} 处")
 print(f"[速度] 玩家移动速度常驻加成 +{SPEED_BONUS}（{S['speed']} 处）")
 print(f"[全局] 全局变量初值覆盖 {S['globals']} 处：{', '.join(sorted(GLOBAL_DEFAULTS))}")
+if UNLOCK_ALL:
+    print(f"[解锁] 角色/武器/道具全部解锁：{S['unlock']} 个变量设为已解锁")
 print(f"[输出] {DST}  {os.path.getsize(DST) / 1024 / 1024:.1f} MB")

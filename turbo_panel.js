@@ -98,6 +98,15 @@
       ]
     },
     {
+      group: '解锁',
+      items: [
+        {
+          id: 'unlockall', label: '全部角色/武器解锁', hint: '18 角色 + 8 武器 + 5 道具全开',
+          unlock: true
+        }
+      ]
+    },
+    {
       group: '世界',
       items: [
         {
@@ -113,7 +122,7 @@
   ];
 
   /* 推荐预设：只包含「爽但还能玩」的组合 */
-  var RECOMMENDED = ['loot', 'mag', 'dur', 'zeddmg', 'food', 'zedn', 'airdrop', 'perkfree'];
+  var RECOMMENDED = ['loot', 'mag', 'dur', 'zeddmg', 'food', 'zedn', 'airdrop', 'perkfree', 'unlockall'];
 
   /* ---------- 运行时辅助 ---------- */
   function rt() {
@@ -169,6 +178,19 @@
             if (!Object.prototype.hasOwnProperty.call(it.vars, name)) continue;
             var pair = it.vars[name];
             setVar(name, st ? pair[1] : pair[0]);
+          }
+        }
+        if (it.unlock && state[it.id] !== undefined) {
+          // 所有 *unlock 变量设为 1，进度变量拉满
+          for (var u = 0; u < g.length; u++) {
+            var ue = g[u];
+            if (!ue || typeof ue.name !== 'string') continue;
+            if (ue.name.indexOf('unlock') < 0) continue;
+            if (ue.name.endsWith('_progress') || ue.name.indexOf('_progress_step') >= 0) {
+              ue.data = ue.name.indexOf('char_') === 0 ? 10 : 200;
+            } else if (ue.name !== 'unlock') {
+              ue.data = state[it.id] ? 1 : 0;
+            }
           }
         }
         if (it.perks && state[it.id] !== undefined) {
