@@ -16,7 +16,9 @@ MiniDayZ+ Reimagined 2.3.8 —— TURBO v7 生成器
   4. 物品消耗 -1 → +1（越用越多）
   5. 堆叠上限解锁到 31415926
 """
+import copy
 import json
+import random
 import re
 import sys
 import os
@@ -152,6 +154,9 @@ AMMO_OBJECTS = [
 AMMO_OBJ_SET = set(AMMO_OBJECTS)
 
 CONSUME_VARS = (11, 12, 13, 15, 16)
+
+# 近战工具的对象 ID（消防斧/撬棍/手斧/镐/大锤/电锯/棒球棍/管钳/武士刀/十字军剑）
+TOOL_OBJS_SET = {94, 93, 33, 463, 464, 1084, 60, 30, 1085, 1086, 1087, 1088, 1089}
 # ────────────────────────────────────────────────────────────
 
 raw = open(SRC, encoding="utf-8").read()
@@ -386,6 +391,16 @@ def walk(o):
                 and isinstance(o[5][1][1], list) and o[5][1][1][0] == 0):
             o[5][1] = [7, [0, 0]]
 
+        # 4.5 近战工具品质拉满（斧头类用几下就坏很烦）
+        if (len(o) >= 5 and isinstance(o[0], int) and o[0] in TOOL_OBJS_SET
+                and o[1] == 88 and isinstance(o[5], list) and len(o[5]) == 2
+                and o[5][0] == [10, 6]):
+            val = o[5][1]
+            if (isinstance(val, list) and val[0] == 7
+                    and isinstance(val[1], list) and val[1][0] == 19):
+                val[1] = [0, 100]
+                S["toolq"] = S.get("toolq", 0) + 1
+
         # 5. 物品消耗 -1 → +1
         if (len(o) == 2 and o[0] == 0 and isinstance(o[1], list)
                 and len(o[1]) == 3 and o[1][0] == 5
@@ -537,6 +552,55 @@ for _call in spawn_calls:
         _call[1] = _SWAP_POOL[_n_swap % len(_SWAP_POOL)]
         _n_swap += 1
 
+# ── 出生自带消防斧（id=204）──
+#    注意：必须放在配对逻辑之后执行，且直接覆盖「第一个 Spawn_drop」，
+#    因为配对会把初始装备的 T恤(350) 改成枪，按原 ID 匹配会落空。
+STARTER_AXE = 204
+
+
+def grant_starter_axe(proj):
+    try:
+        base = proj[6][0][1][555][7][14]
+    except (IndexError, TypeError, KeyError):
+        print("[开局] ✗ 找不到初始装备节点，跳过")
+        return 0
+
+    n = 0
+
+    def walk(x, depth=0):
+        nonlocal n
+        if depth > 12:
+            return
+        if isinstance(x, list):
+            # 判断是不是「动作列表」（元素都是动作，且含 Spawn_drop）
+            if (x and isinstance(x[0], list) and len(x[0]) >= 6 and isinstance(x[0][0], int)
+                    and all(isinstance(e, list) and len(e) >= 6 and isinstance(e[0], int) for e in x)):
+                has_spawn = any(len(e) >= 6 and e[0] == 189 and e[1] == 69
+                                and isinstance(e[5], list) and len(e[5]) >= 2
+                                and isinstance(e[5][0], list) and e[5][0] == [1, [2, "Spawn_drop"]]
+                                for e in x)
+                if has_spawn:
+                    for e in x:
+                        if (len(e) >= 6 and e[0] == 189 and e[1] == 69
+                                and isinstance(e[5], list) and len(e[5]) >= 2
+                                and isinstance(e[5][0], list)
+                                and e[5][0] == [1, [2, "Spawn_drop"]]):
+                            e[5][1][1] = [7, [0, STARTER_AXE]]
+                            n += 1
+                            break          # 每个动作列表只覆盖第一件
+            for y in x:
+                walk(y, depth + 1)
+        elif isinstance(x, dict):
+            for y in x.values():
+                walk(y, depth + 1)
+
+    walk(base)
+    return n
+
+
+_n_starter = grant_starter_axe(project)
+print(f"[开局] 出生自带消防斧(204)：{_n_starter} 个角色分支各 1 把")
+
 out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 open(DST, "w", encoding="utf-8").write(("\ufeff" if bom else "") + out)
 
@@ -566,6 +630,7 @@ if INFINITE_ITEMS:
     print(f"[无限] 消耗动作 -1 → +1：{S['consume']} 处")
 if INFINITE_STACK:
     print(f"[上限] 堆叠上限解锁：{S['stack']} 处")
+print(f"[工具] 近战工具品质拉满 100%：{S.get('toolq',0)} 处")
 print(f"[速度] 玩家移动速度常驻加成 +{SPEED_BONUS}（{S['speed']} 处）")
 print(f"[全局] 全局变量初值覆盖 {S['globals']} 处：{', '.join(sorted(GLOBAL_DEFAULTS))}")
 if UNLOCK_ALL:
