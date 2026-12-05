@@ -522,6 +522,52 @@ inst.da[0].Bb     // 刹车 = 300
 
 设成 `1` 即可激活对应效果。
 
+---
+
+## 📱 Android APK
+
+**下载**：[MiniDayZ-TURBO-v1.0.apk](https://github.com/Franklinyung/MiniDayZ-TURBO/releases/tag/v1.0)（34 MB）
+
+或者在局域网内直接用手机访问电脑：`http://192.168.1.3:8080/apk/MiniDayZ-TURBO-v1.0.apk`
+
+- Android 7.0 (API 24) 及以上，**横屏启动**
+- 首次加载 10-20 秒（解压 3100 个资源 + 14MB data.js）
+- 内容与网页版完全一致
+
+### 技术栈
+
+Cordova 13 + cordova-android 13 + AGP 8.3 + Gradle 8.7 + JDK 17 + Android SDK 34
+
+### 打包踩的四个坑
+
+| # | 坑 | 解法 |
+|---|---|---|
+| 1 | `BackgroundColor` 写 `0xff000000` 缺 `#`，aapt2 报 `Invalid <color>` | 改成 `#ff000000` |
+| 2 | cordova-android 13 的 Kotlin stdlib 冲突（1.8.22 vs 1.6.21，Duplicate class） | `app/build.gradle` 加 `resolutionStrategy.force kotlin-stdlib:1.9.24` |
+| 3 | Cordova 13 默认输出 AAB 不是 APK | 加 `--packageType=apk` |
+| 4 | sdkmanager 需要 Java 17（系统 Java 11 报 UnsupportedClassVersionError） | `sudo apt install openjdk-17-jdk-headless` |
+
+### 重新打包
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_SDK_ROOT=/home/ykl/android-sdk
+export PATH=/home/ykl/gradle-dist/gradle-8.7/bin:$JAVA_HOME/bin:$PATH
+
+cd /home/ykl/minidayz-apk
+cordova build android --release -- \
+  --packageType=apk \
+  --keystore=minidayz.keystore \
+  --storePassword=minidayz2024 \
+  --alias=minidayz \
+  --password=minidayz2024
+```
+
+产物：`platforms/android/app/build/outputs/apk/release/app-release.apk`
+
+> **改了游戏内容后必须重新 build 才会进 APK** —— APK 里的 `assets/www/` 是打包时的快照。
+> 更新 `www/` 的方式：`cp -r /home/ykl/minidayz/MiniDayZ-238-TURBO/. /home/ykl/minidayz-apk/www/`
+
 ## 版权
 
 游戏版权归 **Bohemia Interactive** 所有。本项目仅为社区保存与单机修改，非官方、非商业。
